@@ -52,6 +52,13 @@
   input,textarea{width:100%;font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:9px;font-size:16px}
   .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
   .note{font-size:12px;color:var(--dim);margin-top:6px}
+  .tip{z-index:30}
+  a.btn{display:inline-block;font:inherit;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 12px;text-decoration:none}
+  tr.sym{cursor:pointer} tr.sym td:first-child{text-decoration:underline dotted var(--dim);text-underline-offset:3px}
+  .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0}
+  .grid div{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:6px 8px}
+  .grid span{display:block;font-size:11px;color:var(--dim)} .grid b{font-size:15px}
+  .desc{font-size:13px;color:#c9d2ff;margin:8px 0}
   .disc{font-size:11px;color:var(--dim);margin-top:16px}
 </style>
 </head>
@@ -102,6 +109,11 @@
   </div>
   <div class="note">Backup contains symbols, buy date and buy prices only &mdash; never the token.</div>
   <input id="fileImport" type="file" accept="application/json" hidden>
+</div></div>
+
+<div id="prof" class="overlay"><div class="sheet">
+  <div id="profBody"></div>
+  <div class="row"><button id="profClose" class="primary">Close</button><a id="profYahoo" class="btn" target="_blank" rel="noopener noreferrer" href="#">Yahoo Finance &#8599;</a></div>
 </div></div>
 
 <div id="tip" class="tip"></div>
@@ -213,6 +225,26 @@ window.SP500_SYMBOLS=["MMM", "AOS", "ABT", "ABBV", "ACN", "ATVI", "ADM", "ADBE",
              portLast: port[L - 1], spyLast: spyGain[L - 1] };
   };
 
+
+  /* One-name statistics from an oldest-first series {d:[iso],p:[adj close]}. */
+  Core.stats = function (ser) {
+    var d = ser.d, p = ser.p, n = p.length;
+    if (n < 30) throw new Error('Not enough price history.');
+    function ret(k) { return k < n ? 100 * (p[n - 1] / p[n - 1 - k] - 1) : NaN; }
+    var W = Math.min(n, 252), lo = Infinity, hi = -Infinity, li = 0, hiI = 0, i;
+    for (i = n - W; i < n; i++) { if (p[i] < lo) { lo = p[i]; li = i; } if (p[i] > hi) { hi = p[i]; hiI = i; } }
+    var peak = -Infinity, mdd = 0, sum = 0, sq = 0, m = 0;
+    for (i = n - W; i < n; i++) {
+      if (p[i] > peak) peak = p[i];
+      var dd = 100 * (p[i] / peak - 1); if (dd < mdd) mdd = dd;
+      if (i > n - W) { var r = Math.log(p[i] / p[i - 1]); sum += r; sq += r * r; m++; }
+    }
+    var mean = sum / m, vol = Math.sqrt(Math.max(0, sq / m - mean * mean)) * Math.sqrt(252) * 100;
+    return { last: p[n - 1], asOf: d[n - 1], r1m: ret(21), r3m: ret(63), r6m: ret(126), r1y: ret(W - 1), days: W,
+             hi: hi, hiDate: d[hiI], fromHi: 100 * (p[n - 1] / hi - 1),
+             lo: lo, loDate: d[li], fromLo: 100 * (p[n - 1] / lo - 1), vol: vol, maxDD: mdd };
+  };
+
   if (typeof module !== 'undefined' && module.exports) module.exports = Core; else root.Core = Core;
 })(typeof window !== 'undefined' ? window : globalThis);
 </script>
@@ -309,17 +341,30 @@ function drawChart(canvas, axisISO, series, opt){
   /* legend */
   var lx=x0+6, ly=y0+12; c.textAlign='left'; c.font='12px -apple-system,Segoe UI,sans-serif';
   series.forEach(function(s){ c.strokeStyle=s.color; c.lineWidth=3; c.setLineDash(s.dash||[]); c.beginPath(); c.moveTo(lx,ly-4); c.lineTo(lx+16,ly-4); c.stroke(); c.setLineDash([]); c.fillStyle='#e8ecff'; c.fillText(s.name,lx+20,ly); lx+=c.measureText(s.name).width+34; if(lx>W-80){lx=x0+6;ly+=15;} });
-  /* hover */
-  var tip=$('tip');
+  /* hover: vertical bar + dots + tooltip */
+  var tip=$('tip'), wrap=canvas.parentNode, ov=wrap.querySelector('canvas.ov'), hideT=null;
+  if(!ov){ ov=document.createElement('canvas'); ov.className='ov'; wrap.appendChild(ov); }
+  ov.style.cssText='position:absolute;left:'+canvas.offsetLeft+'px;top:'+canvas.offsetTop+'px;width:'+W+'px;height:'+H+'px;pointer-events:none';
+  ov.width=W*dpr; ov.height=H*dpr; var oc=ov.getContext('2d'); oc.setTransform(dpr,0,0,dpr,0,0);
+  function clearHover(){ oc.clearRect(0,0,W,H); tip.style.display='none'; }
   function move(ev){
-    var rc=canvas.getBoundingClientRect(), cx=(ev.touches?ev.touches[0].clientX:ev.clientX)-rc.left;
+    clearTimeout(hideT);
+    var rc=canvas.getBoundingClientRect(), cx=ev.clientX-rc.left;
     var t=xmin+(cx-x0)/(x1-x0)*(xmax-xmin), best=first, bd=Infinity;
     for(var i=first;i<xs.length;i++){ var dd=Math.abs(xs[i]-t); if(dd<bd){bd=dd;best=i;} }
-    var h='<b>'+axisISO[best]+'</b>'; series.forEach(function(s){ var v=s.y[best]; if(isFinite(v)) h+='<br><span style="color:'+s.color+'">&#9632;</span> '+s.name+': '+(opt.yfmt?opt.yfmt(v):v.toFixed(1)); });
+    var bx=Math.round(X(xs[best]))+.5;
+    oc.clearRect(0,0,W,H); oc.strokeStyle='#e8ecffaa'; oc.lineWidth=1; oc.beginPath(); oc.moveTo(bx,y0); oc.lineTo(bx,y1); oc.stroke();
+    var h='<b>'+axisISO[best]+'</b>';
+    series.forEach(function(s){ var v=s.y[best]; if(isFinite(v)){ oc.fillStyle=s.color; oc.beginPath(); oc.arc(bx,Y(v),3.5,0,6.2832); oc.fill(); h+='<br><span style="color:'+s.color+'">&#9632;</span> '+s.name+': '+(opt.yfmt?opt.yfmt(v):v.toFixed(1)); } });
     tip.innerHTML=h; tip.style.display='block';
-    var px=rc.left+X(xs[best]), pw=tip.offsetWidth; tip.style.left=Math.max(4,Math.min(window.innerWidth-pw-4,px-pw/2))+'px'; tip.style.top=(rc.top+window.scrollY+y0+34)+'px'; tip.style.position='absolute';
+    var pw=tip.offsetWidth, px=rc.left+bx, left=(bx>W/2)? px-pw-14 : px+14;
+    tip.style.left=Math.max(4,Math.min(window.innerWidth-pw-4,left))+window.scrollX+'px'; tip.style.top=(rc.top+window.scrollY+y0+34)+'px';
   }
-  canvas.onpointermove=move; canvas.onpointerdown=move; canvas.onpointerleave=function(){tip.style.display='none';}; canvas.onpointerup=function(ev){ if(ev.pointerType==='touch') setTimeout(function(){tip.style.display='none';},1500); };
+  canvas.onpointerdown=function(ev){ try{canvas.setPointerCapture(ev.pointerId);}catch(e){} move(ev); };
+  canvas.onpointermove=function(ev){ if(ev.pointerType==='mouse'||ev.buttons) move(ev); };
+  canvas.onpointerup=function(ev){ if(ev.pointerType==='touch'){ hideT=setTimeout(clearHover,3000); } };
+  canvas.onpointercancel=function(){ hideT=setTimeout(clearHover,500); };
+  canvas.onpointerleave=function(ev){ if(ev.pointerType==='mouse') clearHover(); };
 }
 function niceStep(raw){ var p=Math.pow(10,Math.floor(Math.log10(raw))), f=raw/p; return (f<1.5?1:f<3?2:f<7?5:10)*p; }
 
@@ -359,9 +404,9 @@ var COLORS=['#c9d2ff','#5aa0ff','#37d67a','#ff6b6b','#ffa94d','#d77bff'];
 function render2(){
   var v=$('view2');
   if(!last2){ v.innerHTML='<div class="card">Tap <b>Refresh</b> to scan the S&amp;P 500 for the top momentum stocks. The first scan downloads about 300 days for ~500 symbols and may take a minute; later refreshes only fetch recent days.</div><div id="prog"></div>'; return; }
-  var r=last2, rows=r.tops.map(function(t,i){ return '<tr><td><span style="color:'+COLORS[i+1]+'">&#9632;</span> '+t.sym+'</td><td class="'+cls(t.last)+'">'+pct(t.last)+'</td></tr>'; }).join('');
+  var r=last2, rows=r.tops.map(function(t,i){ return '<tr class="sym" data-sym="'+t.sym+'"><td><span style="color:'+COLORS[i+1]+'">&#9632;</span> '+t.sym+'</td><td class="'+cls(t.last)+'">'+pct(t.last)+'</td></tr>'; }).join('');
   v.innerHTML='<div class="card chartwrap"><canvas id="c2"></canvas></div>'
-   +'<div class="card"><table><thead><tr><th>Top 5 momentum</th><th>APR</th></tr></thead><tbody>'+rows+'<tr><td>S&amp;P 500 equal-weight (benchmark)</td><td class="'+cls(r.indexLast)+'">'+pct(r.indexLast)+'</td></tr></tbody></table>'
+   +'<div class="card"><table><thead><tr><th>Top 5 momentum (tap a symbol)</th><th>APR</th></tr></thead><tbody>'+rows+'<tr><td>S&amp;P 500 equal-weight (benchmark)</td><td class="'+cls(r.indexLast)+'">'+pct(r.indexLast)+'</td></tr></tbody></table>'
    +'<div class="note">As of '+r.asOf+' &middot; '+r.scanned+' stocks scanned'+(r.skipped?' ('+r.skipped+' skipped)':'')+' &middot; '+r.risingCount+' with rising APR over the last 30 days'+(r.risingFilterApplied?'':' (filter relaxed)')+'. APR = Savitzky-Golay slope of log price over 90 days, annualised.</div></div><div id="prog"></div>';
   var ser=[{name:'S&P500-EW', y:r.index, color:COLORS[0], dash:[6,4]}];
   r.tops.forEach(function(t,i){ ser.push({name:t.sym, y:t.apr, color:COLORS[i+1]}); });
@@ -393,6 +438,40 @@ async function refresh2(){
   }catch(e){ setStatus(e.message, true); }
   render2();
 }
+
+
+/* ---------- tap a symbol: profile + 1-year stats ---------- */
+function money(v){ if(!isFinite(v)) return '-'; var a=Math.abs(v); return a>=1e12?(v/1e12).toFixed(2)+'T':a>=1e9?(v/1e9).toFixed(1)+'B':a>=1e6?(v/1e6).toFixed(0)+'M':v.toFixed(0); }
+function pc(v){ return isFinite(v)?'<span class="'+cls(v)+'">'+pct(v)+'</span>':'-'; }
+function esc(s){ return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];}); }
+async function fetchFund(sym){
+  if(DEMO) return {name:sym+' (demo company)', sector:'Demo', industry:'Synthetic data', desc:'Demo mode shows no real company data.', mcap:5e10, pe:21.4, dy:0.012};
+  var base=getProxy()||'https://eodhd.com', keys=['General::Name','General::Sector','General::Industry','General::Description','Highlights::MarketCapitalization','Highlights::PERatio','Highlights::DividendYield'];
+  var r=await fetch(base+'/api/fundamentals/'+encodeURIComponent(eodSym(sym))+'?api_token='+encodeURIComponent(getToken())+'&filter='+keys.join(','));
+  if(!r.ok) throw new Error('profile HTTP '+r.status);
+  var j=await r.json(); function g(k){ if(j[k]!==undefined) return j[k]; var o=j; k.split('::').forEach(function(p){ o=o&&o[p]; }); return o; }
+  return {name:g(keys[0]), sector:g(keys[1]), industry:g(keys[2]), desc:g(keys[3]), mcap:Number(g(keys[4])), pe:Number(g(keys[5])), dy:Number(g(keys[6]))};
+}
+async function openProfile(sym){
+  var body=$('profBody'); $('profYahoo').href='https://finance.yahoo.com/quote/'+encodeURIComponent(sym.replace(/\./g,'-'));
+  body.innerHTML='<h2 style="margin:0">'+esc(sym)+'</h2><div class="note">Loading…</div>'; $('prof').classList.add('on');
+  var today=new Date(), ser=null, f=null, ferr='';
+  var tops=last2&&last2.tops.filter(function(t){return t.sym===sym;})[0];
+  try{ ser=await fetchEod(sym, iso(addDays(today,-400)), iso(today)); }catch(e){ body.innerHTML='<h2 style="margin:0">'+esc(sym)+'</h2><div class="status err">'+esc(e.message)+'</div>'; return; }
+  try{ f=await fetchFund(sym); }catch(e){ ferr='Company profile unavailable (needs the updated relay and an EODHD plan with fundamentals).'; }
+  var s; try{ s=Core.stats(ser); }catch(e){ body.innerHTML='<h2 style="margin:0">'+esc(sym)+'</h2><div class="status err">'+esc(e.message)+'</div>'; return; }
+  var desc=f&&f.desc?String(f.desc):''; if(desc.length>320) desc=desc.slice(0,320).replace(/\s+\S*$/,'')+'…';
+  var head='<h2 style="margin:0">'+esc(sym)+(f&&f.name?' <span style="font-weight:400;color:var(--dim)">&middot; '+esc(f.name)+'</span>':'')+'</h2>';
+  var sub=f?'<div class="note">'+[f.sector,f.industry].filter(Boolean).map(esc).join(' &middot; ')+(isFinite(f.mcap)&&f.mcap>0?' &middot; Mkt cap $'+money(f.mcap):'')+(isFinite(f.pe)&&f.pe>0?' &middot; P/E '+f.pe.toFixed(1):'')+(isFinite(f.dy)&&f.dy>0?' &middot; Yield '+(f.dy*100).toFixed(1)+'%':'')+'</div>':'<div class="note">'+esc(ferr)+'</div>';
+  var cell=function(l,v){ return '<div><span>'+l+'</span><b>'+v+'</b></div>'; };
+  body.innerHTML=head+sub+(desc?'<div class="desc">'+esc(desc)+'</div>':'')
+   +'<div class="grid">'+cell('Last ('+s.asOf.slice(5)+')','$'+s.last.toFixed(2))+cell('1 month',pc(s.r1m))+cell('3 months',pc(s.r3m))+cell('6 months',pc(s.r6m))+cell('1 year',pc(s.r1y))+cell('Momentum APR',tops?pc(tops.last):'-')
+   +cell('52w high','$'+s.hi.toFixed(2))+cell('From high',pc(s.fromHi))+cell('52w low','$'+s.lo.toFixed(2))+cell('From low',pc(s.fromLo))+cell('Volatility (ann.)',s.vol.toFixed(0)+'%')+cell('Max drawdown',pc(s.maxDD))+'</div>'
+   +'<div class="chartwrap"><canvas id="c3" style="height:180px"></canvas></div><div class="note">Adjusted close, last '+s.days+' trading days. Statistics are on that window.</div>';
+  var from=ser.d.length-s.days; drawChart($('c3'), ser.d.slice(from), [{name:sym, y:ser.p.slice(from), color:'#5aa0ff'}], {yfmt:function(v){return '$'+v.toFixed(0);}});
+}
+$('view2').addEventListener('click', function(ev){ var tr=ev.target.closest&&ev.target.closest('tr.sym'); if(tr) openProfile(tr.getAttribute('data-sym')); });
+$('profClose').onclick=function(){ $('prof').classList.remove('on'); $('tip').style.display='none'; };
 
 /* ---------- UI wiring ---------- */
 var tab = lsGet(LS.tab)==='2'?2:1, busy=false;
