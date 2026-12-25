@@ -79,6 +79,9 @@
   <label for="inToken">EODHD API token</label>
   <input id="inToken" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="paste once; stays on this device">
 
+  <label for="inProxy">Data relay URL (Cloudflare Worker, e.g. https://name.account.workers.dev)</label>
+  <input id="inProxy" type="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://momentum-relay.yourname.workers.dev">
+
   <label for="inSyms">Portfolio symbols (comma or space separated)</label>
   <input id="inSyms" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="e.g. AAA, BBB, CCC, DDD, EEE">
 
@@ -216,12 +219,14 @@ window.SP500_SYMBOLS=["MMM", "AOS", "ABT", "ABBV", "ACN", "ATVI", "ADM", "ADBE",
 <script>
 'use strict';
 /* ---------- storage (on-device only) ---------- */
-var LS = { s: 'mm.settings.v1', t: 'mm.token.v1', tab: 'mm.tab.v1' };
+var LS = { s: 'mm.settings.v1', t: 'mm.token.v1', tab: 'mm.tab.v1', p: 'mm.proxy.v1' };
+var DEFAULT_PROXY = 'https://solitary-wood-2712.pjmalo.workers.dev';   // set to your Cloudflare Worker URL (not a secret) to skip per-device entry
 function lsGet(k){ try { return localStorage.getItem(k); } catch(e){ return null; } }
 function lsSet(k,v){ try { localStorage.setItem(k,v); return true; } catch(e){ return false; } }
 function loadSettings(){ try { var raw = lsGet(LS.s); var o = raw ? JSON.parse(raw) : (window.MM_DEFAULTS||{}); return { symbols:o.symbols||[], buydate:o.buydate||'', buyprices:o.buyprices||{} }; } catch(e){ return {symbols:[],buydate:'',buyprices:{}}; } }
 function saveSettings(s){ return lsSet(LS.s, JSON.stringify(s)); }
 function getToken(){ return lsGet(LS.t) || ''; }
+function getProxy(){ return (lsGet(LS.p) || DEFAULT_PROXY || '').trim().replace(/\/+$/,''); }
 
 /* IndexedDB price cache for the 500-stock scan */
 function idb(){ return new Promise(function(res,rej){ var r=indexedDB.open('mm-cache',1); r.onupgradeneeded=function(){r.result.createObjectStore('kv');}; r.onsuccess=function(){res(r.result);}; r.onerror=function(){rej(r.error);}; }); }
@@ -248,9 +253,10 @@ function eodSym(s){ return s.replace(/\./g,'-')+'.US'; }
 async function fetchEod(sym, fromISO, toISO, tries){
   if (DEMO) return demoSeries(sym, fromISO, toISO);
   tries = tries||0;
-  var url='https://eodhd.com/api/eod/'+encodeURIComponent(eodSym(sym))+'?api_token='+encodeURIComponent(getToken())+'&fmt=json&period=d&from='+fromISO+'&to='+toISO;
+  var base=getProxy()||'https://eodhd.com';
+  var url=base+'/api/eod/'+encodeURIComponent(eodSym(sym))+'?api_token='+encodeURIComponent(getToken())+'&fmt=json&period=d&from='+fromISO+'&to='+toISO;
   var r;
-  try { r = await fetch(url); } catch(e){ throw new Error('Network or browser-security (CORS) error reaching EODHD.'); }
+  try { r = await fetch(url); } catch(e){ throw new Error(getProxy()?'Could not reach your data relay. Check the relay URL in Settings.':'Browser blocked EODHD (CORS). Add your relay URL in Settings.'); }
   if (r.status===401||r.status===403) throw AuthError();
   if (r.status===429 && tries<4){ await sleep(1500*(tries+1)); return fetchEod(sym,fromISO,toISO,tries+1); }
   if (r.status===404) return {d:[],p:[]};
@@ -393,10 +399,11 @@ var tab = lsGet(LS.tab)==='2'?2:1, busy=false;
 function showTab(n){ tab=n; lsSet(LS.tab,String(n)); $('tab1').className=n===1?'on':''; $('tab2').className=n===2?'on':''; $('view1').hidden=n!==1; $('view2').hidden=n!==2; if(n===1) render1(); else render2(); }
 $('tab1').onclick=function(){showTab(1);}; $('tab2').onclick=function(){showTab(2);};
 $('btnRefresh').onclick=async function(){ if(busy) return; busy=true; $('btnRefresh').disabled=true; try{ if(tab===1) await refresh1(); else await refresh2(); } finally{ busy=false; $('btnRefresh').disabled=false; } };
-function openSettings(){ var st=loadSettings(); $('inToken').value=getToken(); $('inSyms').value=st.symbols.join(', '); $('inDate').value=st.buydate; $('inPrices').value=pricesText(st.buyprices); $('settings').classList.add('on'); }
+function openSettings(){ var st=loadSettings(); $('inToken').value=getToken(); $('inProxy').value=lsGet(LS.p)||DEFAULT_PROXY; $('inSyms').value=st.symbols.join(', '); $('inDate').value=st.buydate; $('inPrices').value=pricesText(st.buyprices); $('settings').classList.add('on'); }
 $('btnGear').onclick=openSettings; $('btnClose').onclick=function(){ $('settings').classList.remove('on'); };
 $('btnSave').onclick=function(){
   var tk=$('inToken').value.trim(); if(tk) lsSet(LS.t,tk);
+  var px=$('inProxy').value.trim(); if(px && !/^https:\/\//i.test(px)){ setStatus('Relay URL must start with https://', true); return; } lsSet(LS.p, px);
   var syms=parseSyms($('inSyms').value), pr=parsePrices($('inPrices').value), keep={}; syms.forEach(function(s){ if(pr[s]) keep[s]=pr[s]; });
   var ok=saveSettings({symbols:syms, buydate:$('inDate').value, buyprices:keep});
   $('settings').classList.remove('on'); last1=null; setStatus(ok?'Saved on this device.':'Could not save: browser storage is blocked.', !ok); showTab(tab);
