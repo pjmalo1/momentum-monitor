@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Momentum Monitor</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Momentum">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#14215c">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<style>
+  :root{--bg:#0b1230;--panel:#131c44;--line:#26336e;--text:#e8ecff;--dim:#8f9bcf;--acc:#5aa0ff;--up:#37d67a;--down:#ff6b6b}
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--bg);color:var(--text);font:15px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;-webkit-text-size-adjust:100%}
+  body{padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+  header{display:flex;align-items:center;gap:8px;padding:12px 14px 6px}
+  h1{font-size:19px;margin:0;flex:1}
+  h1 small{display:block;font-size:12px;font-weight:400;color:var(--dim)}
+  button{font:inherit;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 12px;cursor:pointer}
+  button:active{opacity:.7}
+  button.primary{background:var(--acc);border-color:var(--acc);color:#04132e;font-weight:600}
+  .tabs{display:flex;gap:8px;padding:6px 14px 10px}
+  .tabs button{flex:1;padding:10px;font-weight:600}
+  .tabs button.on{background:var(--acc);border-color:var(--acc);color:#04132e}
+  main{padding:0 14px 40px;max-width:900px;margin:0 auto}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:12px}
+  .kpis{display:flex;gap:10px;flex-wrap:wrap}
+  .kpi{flex:1;min-width:110px}
+  .kpi b{display:block;font-size:22px}
+  .kpi span{font-size:12px;color:var(--dim)}
+  .up{color:var(--up)} .down{color:var(--down)}
+  table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+  th,td{padding:6px 4px;text-align:right;border-bottom:1px solid var(--line)}
+  th:first-child,td:first-child{text-align:left}
+  th{color:var(--dim);font-weight:500;font-size:12px}
+  tr:last-child td{border-bottom:0}
+  .chartwrap{position:relative}
+  canvas{width:100%;height:300px;display:block;touch-action:pan-y}
+  .tip{position:absolute;pointer-events:none;background:#0b1230ee;border:1px solid var(--line);border-radius:8px;padding:6px 8px;font-size:12px;display:none;white-space:nowrap}
+  .status{color:var(--dim);font-size:13px;margin:4px 0 10px}
+  .err{color:var(--down)}
+  .bar{height:6px;background:var(--line);border-radius:3px;overflow:hidden;margin:8px 0}
+  .bar i{display:block;height:100%;width:0;background:var(--acc)}
+  .overlay{position:fixed;inset:0;background:#000a;display:none;align-items:flex-start;justify-content:center;overflow:auto;padding:20px 12px;z-index:10}
+  .overlay.on{display:flex}
+  .sheet{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px;width:100%;max-width:520px}
+  label{display:block;font-size:12px;color:var(--dim);margin:12px 0 4px}
+  input,textarea{width:100%;font:inherit;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:9px;font-size:16px}
+  .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+  .note{font-size:12px;color:var(--dim);margin-top:6px}
+  .disc{font-size:11px;color:var(--dim);margin-top:16px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Momentum Monitor<small id="sub">Portfolio vs S&amp;P and fast movers</small></h1>
+  <button id="btnRefresh" class="primary">&#8635; Refresh</button>
+  <button id="btnGear" aria-label="Settings">&#9881;</button>
+</header>
+<div class="tabs">
+  <button id="tab1" class="on">1 &middot; Portfolio</button>
+  <button id="tab2">2 &middot; Fast Movers</button>
+</div>
+<main>
+  <div id="status" class="status"></div>
+  <section id="view1"></section>
+  <section id="view2" hidden></section>
+  <p class="disc">Analysis tool only, not investment advice. Prices from EODHD; calculations run on your device. Your data feed token and holdings stay in this browser's storage and are never part of the app's code.</p>
+</main>
+
+<div id="settings" class="overlay"><div class="sheet">
+  <h2 style="margin:0 0 4px">Settings</h2>
+  <div class="note">Stored only on this device. Re-enter the token on each device you use.</div>
+
+  <label for="inToken">EODHD API token</label>
+  <input id="inToken" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="paste once; stays on this device">
+
+  <label for="inSyms">Portfolio symbols (comma or space separated)</label>
+  <input id="inSyms" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="e.g. AAA, BBB, CCC, DDD, EEE">
+
+  <label for="inDate">Buy date</label>
+  <input id="inDate" type="date">
+
+  <label for="inPrices">Buy prices (optional &mdash; SYMBOL=price per line; blank = close on buy date)</label>
+  <textarea id="inPrices" rows="4" spellcheck="false" placeholder="AAA=100.25"></textarea>
+
+  <div class="row">
+    <button id="btnSave" class="primary">Save</button>
+    <button id="btnClose">Close</button>
+  </div>
+  <div class="row">
+    <button id="btnExport">Export backup</button>
+    <button id="btnImport">Import backup</button>
+    <button id="btnClearCache">Clear price cache</button>
+  </div>
+  <div class="note">Backup contains symbols, buy date and buy prices only &mdash; never the token.</div>
+  <input id="fileImport" type="file" accept="application/json" hidden>
+</div></div>
+
+<div id="tip" class="tip"></div>
+<script>// S&P 500 universe (from SandPSymbols / SandPDatabase). Public tickers only - no secrets.
+window.SP500_SYMBOLS=["MMM", "AOS", "ABT", "ABBV", "ACN", "ATVI", "ADM", "ADBE", "ADP", "AAP", "AES", "AFL", "A", "APD", "AKAM", "ALK", "ALB", "ARE", "ALGN", "ALLE", "LNT", "ALL", "GOOGL", "GOOG", "MO", "AMZN", "AMCR", "AMD", "AEE", "AAL", "AEP", "AXP", "AIG", "AMT", "AWK", "AMP", "ABC", "AME", "AMGN", "APH", "ADI", "ANSS", "AON", "APA", "AAPL", "AMAT", "APTV", "ACGL", "ANET", "AJG", "AIZ", "T", "ATO", "ADSK", "AZO", "AVB", "AVY", "AXON", "BKR", "BALL", "BAC", "BBWI", "BAX", "BDX", "WRB", "BBY", "BIO", "TECH", "BIIB", "BLK", "BK", "BA", "BKNG", "BWA", "BXP", "BSX", "BMY", "AVGO", "BR", "BRO", "BG", "CHRW", "CDNS", "CZR", "CPT", "CPB", "COF", "CAH", "KMX", "CCL", "CARR", "CTLT", "CAT", "CBOE", "CBRE", "CDW", "CE", "CNC", "CNP", "CDAY", "CF", "CRL", "SCHW", "CHTR", "CVX", "CMG", "CB", "CHD", "CI", "CINF", "CTAS", "CSCO", "C", "CFG", "CLX", "CME", "CMS", "KO", "CTSH", "CL", "CMCSA", "CMA", "CAG", "COP", "ED", "STZ", "CEG", "COO", "CPRT", "GLW", "CTVA", "CSGP", "COST", "CTRA", "CCI", "CSX", "CMI", "CVS", "DHI", "DHR", "DRI", "DVA", "DE", "DAL", "XRAY", "DVN", "DXCM", "FANG", "DLR", "DFS", "DIS", "DG", "DLTR", "D", "DPZ", "DOV", "DOW", "DTE", "DUK", "DD", "DXC", "EMN", "ETN", "EBAY", "ECL", "EIX", "EW", "EA", "ELV", "LLY", "EMR", "ENPH", "ETR", "EOG", "EPAM", "EQT", "EFX", "EQIX", "EQR", "ESS", "EL", "ETSY", "EG", "EVRG", "ES", "EXC", "EXPE", "EXPD", "EXR", "XOM", "FFIV", "FDS", "FICO", "FAST", "FRT", "FDX", "FITB", "FSLR", "FE", "FIS", "FI", "FLT", "FMC", "F", "FTNT", "FTV", "FOXA", "FOX", "BEN", "FCX", "GRMN", "IT", "GEHC", "GEN", "GNRC", "GD", "GE", "GIS", "GM", "GPC", "GILD", "GL", "GPN", "GS", "HAL", "HIG", "HAS", "HCA", "PEAK", "HSIC", "HSY", "HES", "HPE", "HLT", "HOLX", "HD", "HON", "HRL", "HST", "HWM", "HPQ", "HUM", "HBAN", "HII", "IBM", "IEX", "IDXX", "ITW", "ILMN", "INCY", "IR", "PODD", "INTC", "ICE", "IFF", "IP", "IPG", "INTU", "ISRG", "IVZ", "INVH", "IQV", "IRM", "JBHT", "JKHY", "J", "JNJ", "JCI", "JPM", "JNPR", "K", "KDP", "KEY", "KEYS", "KMB", "KIM", "KMI", "KLAC", "KHC", "KR", "LHX", "LH", "LRCX", "LW", "LVS", "LDOS", "LEN", "LNC", "LIN", "LYV", "LKQ", "LMT", "L", "LOW", "LYB", "MTB", "MRO", "MPC", "MKTX", "MAR", "MMC", "MLM", "MAS", "MA", "MTCH", "MKC", "MCD", "MCK", "MDT", "MRK", "META", "MET", "MTD", "MGM", "MCHP", "MU", "MSFT", "MAA", "MRNA", "MHK", "MOH", "TAP", "MDLZ", "MPWR", "MNST", "MCO", "MS", "MOS", "MSI", "MSCI", "NDAQ", "NTAP", "NFLX", "NWL", "NEM", "NWSA", "NWS", "NEE", "NKE", "NI", "NDSN", "NSC", "NTRS", "NOC", "NCLH", "NRG", "NUE", "NVDA", "NVR", "NXPI", "ORLY", "OXY", "ODFL", "OMC", "ON", "OKE", "ORCL", "OGN", "OTIS", "PCAR", "PKG", "PANW", "PARA", "PH", "PAYX", "PAYC", "PYPL", "PNR", "PEP", "PFE", "PCG", "PM", "PSX", "PNW", "PXD", "PNC", "POOL", "PPG", "PPL", "PFG", "PG", "PGR", "PLD", "PRU", "PEG", "PTC", "PSA", "PHM", "QRVO", "PWR", "QCOM", "DGX", "RL", "RJF", "RTX", "O", "REG", "REGN", "RF", "RSG", "RMD", "RVTY", "RHI", "ROK", "ROL", "ROP", "ROST", "RCL", "SPGI", "CRM", "SBAC", "SLB", "STX", "SEE", "SRE", "NOW", "SHW", "SPG", "SWKS", "SJM", "SNA", "SEDG", "SO", "LUV", "SWK", "SBUX", "STT", "STLD", "STE", "SYK", "SYF", "SNPS", "SYY", "TMUS", "TROW", "TTWO", "TPR", "TRGP", "TGT", "TEL", "TDY", "TFX", "TER", "TSLA", "TXN", "TXT", "TMO", "TJX", "TSCO", "TT", "TDG", "TRV", "TRMB", "TFC", "TYL", "TSN", "USB", "UDR", "ULTA", "UNP", "UAL", "UPS", "URI", "UNH", "UHS", "VLO", "VTR", "VRSN", "VRSK", "VZ", "VRTX", "VFC", "VTRS", "VICI", "V", "VMC", "WAB", "WBA", "WMT", "WBD", "WM", "WAT", "WEC", "WFC", "WELL", "WST", "WDC", "WRK", "WY", "WHR", "WMB", "WTW", "GWW", "WYNN", "XEL", "XYL", "YUM", "ZBRA", "ZBH", "ZION", "ZTS"];
+</script>
+<script>/* Momentum Monitor - pure calculation logic (no network, no storage, no secrets).
+ * Mirrors PickStocksDoE.m (Fast Movers) and CheckTech.m (Portfolio vs S&P). */
+(function (root) {
+  'use strict';
+  var Core = {};
+
+  /* First-derivative Savitzky-Golay weights, degree-2 polynomial, F-point symmetric window.
+   * For symmetric x the linear coefficient is sum(x*y)/sum(x^2) (identical to MATLAB sgolayDerivWeights). */
+  Core.sgWeights = function (F) {
+    var x = [], s = 0, i, v;
+    for (i = 0; i < F; i++) { v = i - (F - 1) / 2; x.push(v); s += v * v; }
+    return x.map(function (a) { return a / s; });
+  };
+
+  /* Annualised % momentum score. P oldest-first prices. NaN for first F-1 points. */
+  Core.apr = function (P, F) {
+    var n = P.length, out = new Array(n), i, k, s, p0, g;
+    for (i = 0; i < n; i++) out[i] = NaN;
+    if (n < F) return out;
+    g = Core.sgWeights(F);
+    for (i = F - 1; i < n; i++) {
+      p0 = P[i - F + 1]; s = 0;
+      for (k = 0; k < F; k++) s += g[k] * Math.log(P[i - F + 1 + k] / p0);
+      out[i] = s * 252 * 100;
+    }
+    return out;
+  };
+
+  /* Forward-fill a {d:[iso],p:[num]} series onto an ISO-date axis. Leading gaps stay NaN. */
+  function fillOnAxis(ser, axis) {
+    var m = {}, i, last = NaN, out = new Array(axis.length);
+    for (i = 0; i < ser.d.length; i++) if (isFinite(ser.p[i]) && ser.p[i] > 0) m[ser.d[i]] = ser.p[i];
+    for (i = 0; i < axis.length; i++) {
+      if (m[axis[i]] !== undefined) last = m[axis[i]];
+      out[i] = last;
+    }
+    return out;
+  }
+
+  /* Fast Movers: hist = {SYM:{d:[iso oldest-first],p:[adj close]}} */
+  Core.fastMovers = function (hist, opts) {
+    opts = opts || {};
+    var F = opts.filterDays || 90, topN = opts.topN || 5, lb = opts.risingLookback || 30;
+    var syms = Object.keys(hist), N = syms.length, cnt = {}, i, j, d;
+    if (!N) throw new Error('No price data loaded.');
+    syms.forEach(function (s) { hist[s].d.forEach(function (x) { cnt[x] = (cnt[x] || 0) + 1; }); });
+    var axis = Object.keys(cnt).filter(function (x) { return cnt[x] >= 0.9 * N; }).sort();
+    if (axis.length < F + lb + 2) throw new Error('Not enough history (' + axis.length + ' days).');
+    var lastAxis = axis[axis.length - 1];
+    var kept = [], aprs = [], skipped = 0;
+    syms.forEach(function (s) {
+      var ser = hist[s];
+      if (!ser.d.length || ser.d[ser.d.length - 1] < axis[axis.length - 8]) { skipped++; return; } // stale
+      var P = fillOnAxis(ser, axis);
+      if (!isFinite(P[0])) { skipped++; return; }                                                  // listed too late
+      var a = Core.apr(P, F);
+      if (!isFinite(a[a.length - 1]) || !isFinite(a[a.length - 1 - lb])) { skipped++; return; }
+      kept.push(s); aprs.push(a);
+    });
+    if (!kept.length) throw new Error('No valid stock data found.');
+    var L = axis.length, idx = new Array(L);
+    for (i = 0; i < L; i++) {
+      var sum = 0, c = 0;
+      for (j = 0; j < aprs.length; j++) if (isFinite(aprs[j][i])) { sum += aprs[j][i]; c++; }
+      idx[i] = c ? sum / c : NaN;
+    }
+    var cand = [];
+    for (j = 0; j < kept.length; j++) if (aprs[j][L - 1] - aprs[j][L - 1 - lb] > 0) cand.push(j);
+    var filtered = true;
+    if (cand.length < 5) { cand = kept.map(function (_, k) { return k; }); filtered = false; }
+    cand.sort(function (a, b) { return aprs[b][L - 1] - aprs[a][L - 1]; });
+    var tops = cand.slice(0, topN).map(function (k) { return { sym: kept[k], apr: aprs[k], last: aprs[k][L - 1] }; });
+    return { axis: axis, index: idx, indexLast: idx[L - 1], tops: tops, scanned: kept.length,
+             skipped: skipped, risingCount: cand.length, risingFilterApplied: filtered, asOf: lastAxis };
+  };
+
+  /* Portfolio vs S&P. series/spy = {d:[iso],p:[num]} fetched from buy date. buyPrices optional {SYM:price}.
+   * Equal dollar weights at entry (as CheckTech: numshares = (1e6/n)./buyprices). */
+  Core.portfolio = function (buyISO, symbols, buyPrices, series, spy) {
+    buyPrices = buyPrices || {};
+    var axis = spy.d.filter(function (x) { return x >= buyISO; });
+    if (axis.length < 2) throw new Error('No S&P data on/after the buy date.');
+    var spyP = fillOnAxis({ d: spy.d, p: spy.p }, axis);
+    var spyBase = spyP[0], spyGain = spyP.map(function (v) { return 100 * (v / spyBase - 1); });
+    var n = symbols.length, rows = [], gains = [], L = axis.length, i;
+    symbols.forEach(function (s) {
+      var ser = series[s];
+      if (!ser || !ser.d.length) throw new Error('No data for ' + s + '.');
+      var P = fillOnAxis(ser, axis), first = NaN;
+      for (i = 0; i < L; i++) if (isFinite(P[i])) { first = P[i]; break; }
+      var bp = Number(buyPrices[s]); var base = (isFinite(bp) && bp > 0) ? bp : first;
+      for (i = 0; i < L; i++) if (!isFinite(P[i])) P[i] = base;
+      P[0] = base;                                  // CheckTech: data(1,:) = buyprices
+      gains.push(P.map(function (v) { return 100 * (v / base - 1); }));
+      rows.push({ sym: s, base: base, last: P[L - 1], gain: 100 * (P[L - 1] / base - 1),
+                  shares: (1 / n) / base });
+    });
+    var port = new Array(L);
+    for (i = 0; i < L; i++) { var t = 0; gains.forEach(function (g) { t += g[i]; }); port[i] = t / n; }
+    var tot = 0; rows.forEach(function (r) { r.value = r.shares * r.last; tot += r.value; });
+    rows.forEach(function (r) { r.weight = 100 * r.value / tot; });
+    return { axis: axis, spyGain: spyGain, portGain: port, rows: rows, asOf: axis[L - 1],
+             portLast: port[L - 1], spyLast: spyGain[L - 1] };
+  };
+
+  if (typeof module !== 'undefined' && module.exports) module.exports = Core; else root.Core = Core;
+})(typeof window !== 'undefined' ? window : globalThis);
+</script>
+<script>
+'use strict';
+/* ---------- storage (on-device only) ---------- */
+var LS = { s: 'mm.settings.v1', t: 'mm.token.v1', tab: 'mm.tab.v1' };
+function lsGet(k){ try { return localStorage.getItem(k); } catch(e){ return null; } }
+function lsSet(k,v){ try { localStorage.setItem(k,v); return true; } catch(e){ return false; } }
+function loadSettings(){ try { var raw = lsGet(LS.s); var o = raw ? JSON.parse(raw) : (window.MM_DEFAULTS||{}); return { symbols:o.symbols||[], buydate:o.buydate||'', buyprices:o.buyprices||{} }; } catch(e){ return {symbols:[],buydate:'',buyprices:{}}; } }
+function saveSettings(s){ return lsSet(LS.s, JSON.stringify(s)); }
+function getToken(){ return lsGet(LS.t) || ''; }
+
+/* IndexedDB price cache for the 500-stock scan */
+function idb(){ return new Promise(function(res,rej){ var r=indexedDB.open('mm-cache',1); r.onupgradeneeded=function(){r.result.createObjectStore('kv');}; r.onsuccess=function(){res(r.result);}; r.onerror=function(){rej(r.error);}; }); }
+function idbGet(k){ return idb().then(function(db){ return new Promise(function(res){ var q=db.transaction('kv').objectStore('kv').get(k); q.onsuccess=function(){res(q.result);}; q.onerror=function(){res(undefined);}; }); }).catch(function(){return undefined;}); }
+function idbSet(k,v){ return idb().then(function(db){ return new Promise(function(res){ var t=db.transaction('kv','readwrite'); t.objectStore('kv').put(v,k); t.oncomplete=function(){res(true);}; t.onerror=function(){res(false);}; }); }).catch(function(){return false;}); }
+function idbDel(k){ return idb().then(function(db){ return new Promise(function(res){ var t=db.transaction('kv','readwrite'); t.objectStore('kv').delete(k); t.oncomplete=function(){res(true);}; }); }).catch(function(){return false;}); }
+
+/* ---------- helpers ---------- */
+var $ = function(id){ return document.getElementById(id); };
+function iso(d){ return d.toISOString().slice(0,10); }
+function addDays(d,n){ var x=new Date(d.getTime()); x.setUTCDate(x.getUTCDate()+n); return x; }
+function pct(v){ return (v>=0?'+':'')+v.toFixed(1)+'%'; }
+function cls(v){ return v>=0?'up':'down'; }
+function setStatus(msg, isErr){ var s=$('status'); s.textContent=msg||''; s.className='status'+(isErr?' err':''); }
+function parseSyms(t){ return t.toUpperCase().split(/[\s,;]+/).filter(Boolean).filter(function(v,i,a){return a.indexOf(v)===i;}); }
+function parsePrices(t){ var o={}; t.split(/\n+/).forEach(function(l){ var m=l.trim().toUpperCase().match(/^([A-Z.\-]+)\s*[=:,\s]\s*([0-9.]+)/); if(m) o[m[1]]=parseFloat(m[2]); }); return o; }
+function pricesText(o){ return Object.keys(o).map(function(k){return k+'='+o[k];}).join('\n'); }
+var DEMO = /[?&]demo/.test(location.search);
+
+/* ---------- data feed (token only ever used in the request, never logged) ---------- */
+function AuthError(){ var e=new Error('EODHD rejected the token. Check it in Settings.'); e.auth=true; return e; }
+function sleep(ms){ return new Promise(function(r){setTimeout(r,ms);}); }
+function eodSym(s){ return s.replace(/\./g,'-')+'.US'; }
+async function fetchEod(sym, fromISO, toISO, tries){
+  if (DEMO) return demoSeries(sym, fromISO, toISO);
+  tries = tries||0;
+  var url='https://eodhd.com/api/eod/'+encodeURIComponent(eodSym(sym))+'?api_token='+encodeURIComponent(getToken())+'&fmt=json&period=d&from='+fromISO+'&to='+toISO;
+  var r;
+  try { r = await fetch(url); } catch(e){ throw new Error('Network or browser-security (CORS) error reaching EODHD.'); }
+  if (r.status===401||r.status===403) throw AuthError();
+  if (r.status===429 && tries<4){ await sleep(1500*(tries+1)); return fetchEod(sym,fromISO,toISO,tries+1); }
+  if (r.status===404) return {d:[],p:[]};
+  if (!r.ok) throw new Error('EODHD HTTP '+r.status+' for '+sym);
+  var j = await r.json();
+  var d=[],p=[]; j.forEach(function(x){ var v = (x.adjusted_close!=null?x.adjusted_close:x.close); if(x.date && v>0){ d.push(x.date); p.push(v);} });
+  return {d:d,p:p};
+}
+async function pool(items, worker, n, onProg){
+  var i=0, done=0, stop=null;
+  async function run(){ while(i<items.length && !stop){ var k=i++; try{ await worker(items[k],k); }catch(e){ if(e.auth){ stop=e; return; } } done++; if(onProg) onProg(done,items.length); } }
+  var ws=[]; for(var k=0;k<n;k++) ws.push(run()); await Promise.all(ws);
+  if (stop) throw stop;
+}
+
+/* demo data (?demo=1) so the layout can be previewed without a token */
+function hashSeed(s){ var h=2166136261; for(var i=0;i<s.length;i++){ h^=s.charCodeAt(i); h=Math.imul(h,16777619);} return h>>>0; }
+function rng(seed){ return function(){ seed=(Math.imul(seed,1664525)+1013904223)>>>0; return seed/4294967296; }; }
+function demoSeries(sym, fromISO, toISO){
+  var r=rng(hashSeed(sym)), drift=(r()-0.4)*0.0016, vol=0.012+r()*0.02, p=50+r()*300, d=[],pp=[];
+  var t=new Date('2024-01-01T00:00:00Z'), end=new Date(toISO+'T00:00:00Z');
+  while(t<=end){ var wd=t.getUTCDay(); if(wd>0&&wd<6){ p*=Math.exp(drift+vol*(r()+r()+r()-1.5)); if(iso(t)>=fromISO){d.push(iso(t));pp.push(p);} } t=addDays(t,1); }
+  return {d:d,p:pp};
+}
+
+/* ---------- charts ---------- */
+function drawChart(canvas, axisISO, series, opt){
+  var dpr=window.devicePixelRatio||1, W=canvas.clientWidth, H=canvas.clientHeight;
+  canvas.width=W*dpr; canvas.height=H*dpr;
+  var c=canvas.getContext('2d'); c.setTransform(dpr,0,0,dpr,0,0); c.clearRect(0,0,W,H);
+  var L=44,R=8,T=10,B=26, x0=L, x1=W-R, y0=T, y1=H-B;
+  var xs=axisISO.map(function(s){return Date.parse(s+'T00:00:00Z');});
+  var first=0; if(opt.skipLeadingNaN){ for(var i=0;i<xs.length;i++){ if(series.some(function(s){return isFinite(s.y[i]);})){first=i;break;} } }
+  var xmin=xs[first], xmax=xs[xs.length-1];
+  var ymin=Infinity,ymax=-Infinity;
+  series.forEach(function(s){ for(var i=first;i<s.y.length;i++){ var v=s.y[i]; if(isFinite(v)){ if(v<ymin)ymin=v; if(v>ymax)ymax=v; } } });
+  if(!isFinite(ymin)){ymin=-1;ymax=1;} var pad=(ymax-ymin)*0.08||1; ymin-=pad; ymax+=pad;
+  var step=niceStep((ymax-ymin)/5); var gy0=Math.ceil(ymin/step)*step;
+  function X(t){ return x0+(t-xmin)/(xmax-xmin||1)*(x1-x0); } function Y(v){ return y1-(v-ymin)/(ymax-ymin)*(y1-y0); }
+  c.font='11px -apple-system,Segoe UI,sans-serif'; c.fillStyle='#8f9bcf'; c.strokeStyle='#26336e'; c.lineWidth=1; c.textAlign='right';
+  for(var g=gy0; g<=ymax; g+=step){ var yy=Math.round(Y(g))+.5; c.beginPath(); c.moveTo(x0,yy); c.lineTo(x1,yy); c.stroke(); c.fillText(opt.yfmt?opt.yfmt(g):g.toFixed(0), L-5, yy+4); }
+  if(ymin<0&&ymax>0){ c.strokeStyle='#5b6aa8'; var z=Math.round(Y(0))+.5; c.beginPath(); c.moveTo(x0,z); c.lineTo(x1,z); c.stroke(); }
+  c.textAlign='center'; c.fillStyle='#8f9bcf'; var span=(xmax-xmin)/86400000, nt=Math.max(2,Math.min(5,Math.floor((x1-x0)/80)));
+  for(var k=0;k<=nt;k++){ var t=xmin+(xmax-xmin)*k/nt, dd=new Date(t); var lab=span>250? dd.toLocaleDateString('en-US',{month:'short',year:'2-digit',timeZone:'UTC'}) : dd.toLocaleDateString('en-US',{month:'short',day:'numeric',timeZone:'UTC'}); c.fillText(lab, Math.min(Math.max(X(t),x0+14),x1-14), H-8); }
+  series.forEach(function(s){
+    c.strokeStyle=s.color; c.lineWidth=s.w||2; c.setLineDash(s.dash||[]); c.beginPath(); var pen=false;
+    for(var i=first;i<s.y.length;i++){ if(!isFinite(s.y[i])){pen=false;continue;} var px=X(xs[i]),py=Y(s.y[i]); if(!pen){c.moveTo(px,py);pen=true;} else c.lineTo(px,py); }
+    c.stroke(); c.setLineDash([]);
+  });
+  /* legend */
+  var lx=x0+6, ly=y0+12; c.textAlign='left'; c.font='12px -apple-system,Segoe UI,sans-serif';
+  series.forEach(function(s){ c.strokeStyle=s.color; c.lineWidth=3; c.setLineDash(s.dash||[]); c.beginPath(); c.moveTo(lx,ly-4); c.lineTo(lx+16,ly-4); c.stroke(); c.setLineDash([]); c.fillStyle='#e8ecff'; c.fillText(s.name,lx+20,ly); lx+=c.measureText(s.name).width+34; if(lx>W-80){lx=x0+6;ly+=15;} });
+  /* hover */
+  var tip=$('tip');
+  function move(ev){
+    var rc=canvas.getBoundingClientRect(), cx=(ev.touches?ev.touches[0].clientX:ev.clientX)-rc.left;
+    var t=xmin+(cx-x0)/(x1-x0)*(xmax-xmin), best=first, bd=Infinity;
+    for(var i=first;i<xs.length;i++){ var dd=Math.abs(xs[i]-t); if(dd<bd){bd=dd;best=i;} }
+    var h='<b>'+axisISO[best]+'</b>'; series.forEach(function(s){ var v=s.y[best]; if(isFinite(v)) h+='<br><span style="color:'+s.color+'">&#9632;</span> '+s.name+': '+(opt.yfmt?opt.yfmt(v):v.toFixed(1)); });
+    tip.innerHTML=h; tip.style.display='block';
+    var px=rc.left+X(xs[best]), pw=tip.offsetWidth; tip.style.left=Math.max(4,Math.min(window.innerWidth-pw-4,px-pw/2))+'px'; tip.style.top=(rc.top+window.scrollY+y0+34)+'px'; tip.style.position='absolute';
+  }
+  canvas.onpointermove=move; canvas.onpointerdown=move; canvas.onpointerleave=function(){tip.style.display='none';}; canvas.onpointerup=function(ev){ if(ev.pointerType==='touch') setTimeout(function(){tip.style.display='none';},1500); };
+}
+function niceStep(raw){ var p=Math.pow(10,Math.floor(Math.log10(raw))), f=raw/p; return (f<1.5?1:f<3?2:f<7?5:10)*p; }
+
+/* ---------- Tab 1: portfolio vs S&P (CheckTech) ---------- */
+var last1=null, last2=null;
+function render1(){
+  var v=$('view1'), st=loadSettings();
+  if(!st.symbols.length||!st.buydate){ v.innerHTML='<div class="card">No portfolio saved yet. Tap &#9881; and enter your symbols and buy date once &mdash; the app remembers them on this device.</div>'; return; }
+  if(!last1){ v.innerHTML='<div class="card">Tap <b>Refresh</b> to load prices.</div>'; return; }
+  var r=last1, rows=r.rows.map(function(x){ return '<tr><td>'+x.sym+'</td><td>'+x.base.toFixed(2)+'</td><td>'+x.last.toFixed(2)+'</td><td class="'+cls(x.gain)+'">'+pct(x.gain)+'</td><td>'+x.weight.toFixed(1)+'%</td></tr>'; }).join('');
+  var diff=r.portLast-r.spyLast;
+  v.innerHTML='<div class="card"><div class="kpis"><div class="kpi"><span>Portfolio</span><b class="'+cls(r.portLast)+'">'+pct(r.portLast)+'</b></div><div class="kpi"><span>S&amp;P (SPY)</span><b class="'+cls(r.spyLast)+'">'+pct(r.spyLast)+'</b></div><div class="kpi"><span>vs S&amp;P</span><b class="'+cls(diff)+'">'+pct(diff)+'</b></div></div></div>'
+   +'<div class="card chartwrap"><canvas id="c1"></canvas></div>'
+   +'<div class="card"><table><thead><tr><th>Symbol</th><th>Buy</th><th>Last</th><th>% gain</th><th>Weight now</th></tr></thead><tbody>'+rows+'</tbody></table><div class="note">Buy date '+st.buydate+' &middot; equal-dollar at entry &middot; as of '+r.asOf+'</div></div>';
+  drawChart($('c1'), r.axis, [
+    {name:'S&P (SPY)', y:r.spyGain, color:'#c9d2ff', dash:[6,4]},
+    {name:'Portfolio', y:r.portGain, color:'#5aa0ff'} ],
+    {yfmt:function(v){return v.toFixed(0)+'%';}});
+}
+async function refresh1(){
+  var st=loadSettings(); if(!st.symbols.length||!st.buydate){ render1(); return; }
+  if(!DEMO && !getToken()){ setStatus('Add your EODHD token in Settings (gear).', true); return; }
+  var to=iso(new Date()), from=st.buydate, series={}, spy;
+  setStatus('Loading portfolio prices…');
+  try{
+    spy = await fetchEod('SPY', from, to);
+    var all=st.symbols.slice();
+    await pool(all, async function(s){ series[s]=await fetchEod(s, from, to); }, 4);
+    last1 = Core.portfolio(st.buydate, st.symbols, st.buyprices, series, spy);
+    setStatus('Updated '+new Date().toLocaleTimeString()+' · data through '+last1.asOf);
+  }catch(e){ setStatus(e.message, true); }
+  render1();
+}
+
+/* ---------- Tab 2: fast movers (PickStocksDoE) ---------- */
+var COLORS=['#c9d2ff','#5aa0ff','#37d67a','#ff6b6b','#ffa94d','#d77bff'];
+function render2(){
+  var v=$('view2');
+  if(!last2){ v.innerHTML='<div class="card">Tap <b>Refresh</b> to scan the S&amp;P 500 for the top momentum stocks. The first scan downloads about 300 days for ~500 symbols and may take a minute; later refreshes only fetch recent days.</div><div id="prog"></div>'; return; }
+  var r=last2, rows=r.tops.map(function(t,i){ return '<tr><td><span style="color:'+COLORS[i+1]+'">&#9632;</span> '+t.sym+'</td><td class="'+cls(t.last)+'">'+pct(t.last)+'</td></tr>'; }).join('');
+  v.innerHTML='<div class="card chartwrap"><canvas id="c2"></canvas></div>'
+   +'<div class="card"><table><thead><tr><th>Top 5 momentum</th><th>APR</th></tr></thead><tbody>'+rows+'<tr><td>S&amp;P 500 equal-weight (benchmark)</td><td class="'+cls(r.indexLast)+'">'+pct(r.indexLast)+'</td></tr></tbody></table>'
+   +'<div class="note">As of '+r.asOf+' &middot; '+r.scanned+' stocks scanned'+(r.skipped?' ('+r.skipped+' skipped)':'')+' &middot; '+r.risingCount+' with rising APR over the last 30 days'+(r.risingFilterApplied?'':' (filter relaxed)')+'. APR = Savitzky-Golay slope of log price over 90 days, annualised.</div></div><div id="prog"></div>';
+  var ser=[{name:'S&P500-EW', y:r.index, color:COLORS[0], dash:[6,4]}];
+  r.tops.forEach(function(t,i){ ser.push({name:t.sym, y:t.apr, color:COLORS[i+1]}); });
+  drawChart($('c2'), r.axis, ser, {skipLeadingNaN:true, yfmt:function(v){return v.toFixed(0)+'%';}});
+}
+async function refresh2(){
+  if(!DEMO && !getToken()){ setStatus('Add your EODHD token in Settings (gear).', true); return; }
+  var today=new Date(), to=iso(today), fullFrom=iso(addDays(today,-310));
+  var cache=await idbGet('hist2'), hist={}, mode='full';
+  if(cache && cache.fullDate && (today-new Date(cache.fullDate+'T00:00:00Z'))<7*86400000 && cache.hist){ hist=cache.hist; mode='incr'; }
+  var syms=(window.SP500_SYMBOLS||[]).slice(), fails=0;
+  var bar=$('prog'); if(bar) bar.innerHTML='<div class="bar"><i id="barfill"></i></div>';
+  setStatus((mode==='full'?'Downloading S&P 500 history…':'Updating recent prices…'));
+  try{
+    await pool(syms, async function(s){
+      var from=fullFrom, old=hist[s];
+      if(mode==='incr' && old && old.d.length){ from=iso(addDays(new Date(old.d[old.d.length-1]+'T00:00:00Z'),-5)); }
+      var res; try{ res=await fetchEod(s, from, to); }catch(e){ if(e.auth) throw e; fails++; return; }
+      if(mode==='incr' && old && old.d.length){
+        var cut=res.d.length?res.d[0]:'9999'; var d=[],p=[];
+        for(var i=0;i<old.d.length;i++){ if(old.d[i]<cut){ d.push(old.d[i]); p.push(old.p[i]); } }
+        hist[s]={d:d.concat(res.d), p:p.concat(res.p)};
+      } else if(res.d.length){ hist[s]=res; }
+    }, 8, function(n,tot){ var f=$('barfill'); if(f) f.style.width=(100*n/tot)+'%'; setStatus((mode==='full'?'Downloading ':'Updating ')+n+' / '+tot+' symbols…'); });
+    var keep={}; Object.keys(hist).forEach(function(s){ if(hist[s].d.length) keep[s]=hist[s]; });
+    if(!DEMO) await idbSet('hist2',{ fullDate: mode==='full'? to : cache.fullDate, hist: keep });
+    last2=Core.fastMovers(keep,{});
+    setStatus('Updated '+new Date().toLocaleTimeString()+' · data through '+last2.asOf+(fails?' · '+fails+' symbols failed':''));
+  }catch(e){ setStatus(e.message, true); }
+  render2();
+}
+
+/* ---------- UI wiring ---------- */
+var tab = lsGet(LS.tab)==='2'?2:1, busy=false;
+function showTab(n){ tab=n; lsSet(LS.tab,String(n)); $('tab1').className=n===1?'on':''; $('tab2').className=n===2?'on':''; $('view1').hidden=n!==1; $('view2').hidden=n!==2; if(n===1) render1(); else render2(); }
+$('tab1').onclick=function(){showTab(1);}; $('tab2').onclick=function(){showTab(2);};
+$('btnRefresh').onclick=async function(){ if(busy) return; busy=true; $('btnRefresh').disabled=true; try{ if(tab===1) await refresh1(); else await refresh2(); } finally{ busy=false; $('btnRefresh').disabled=false; } };
+function openSettings(){ var st=loadSettings(); $('inToken').value=getToken(); $('inSyms').value=st.symbols.join(', '); $('inDate').value=st.buydate; $('inPrices').value=pricesText(st.buyprices); $('settings').classList.add('on'); }
+$('btnGear').onclick=openSettings; $('btnClose').onclick=function(){ $('settings').classList.remove('on'); };
+$('btnSave').onclick=function(){
+  var tk=$('inToken').value.trim(); if(tk) lsSet(LS.t,tk);
+  var syms=parseSyms($('inSyms').value), pr=parsePrices($('inPrices').value), keep={}; syms.forEach(function(s){ if(pr[s]) keep[s]=pr[s]; });
+  var ok=saveSettings({symbols:syms, buydate:$('inDate').value, buyprices:keep});
+  $('settings').classList.remove('on'); last1=null; setStatus(ok?'Saved on this device.':'Could not save: browser storage is blocked.', !ok); showTab(tab);
+};
+$('btnExport').onclick=function(){
+  var blob=new Blob([JSON.stringify({app:'momentum-monitor',version:1,settings:loadSettings()},null,2)],{type:'application/json'});
+  var a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='momentum-monitor-backup.json'; document.body.appendChild(a); a.click(); a.remove();
+};
+$('btnImport').onclick=function(){ $('fileImport').click(); };
+$('fileImport').onchange=function(ev){
+  var f=ev.target.files[0]; if(!f) return; var rd=new FileReader();
+  rd.onload=function(){ try{ var o=JSON.parse(rd.result).settings; saveSettings({symbols:(o.symbols||[]).map(String),buydate:String(o.buydate||''),buyprices:o.buyprices||{}}); openSettings(); setStatus('Backup imported.'); }catch(e){ setStatus('That file is not a valid backup.', true); } };
+  rd.readAsText(f); ev.target.value='';
+};
+$('btnClearCache').onclick=async function(){ await idbDel('hist2'); last2=null; setStatus('Price cache cleared.'); if(tab===2) render2(); };
+window.addEventListener('resize', function(){ if(tab===1&&last1) render1(); else if(tab===2&&last2) render2(); });
+
+if (DEMO && !loadSettings().symbols.length) { saveSettings({symbols:['AAA','BBB','CCC','DDD','EEE'], buydate:'2026-03-23', buyprices:{}}); }
+showTab(tab);
+if(!getToken() && !DEMO) setStatus('Welcome. Tap the gear to add your token and portfolio once.');
+if('serviceWorker' in navigator && location.protocol.indexOf('http')===0) navigator.serviceWorker.register('sw.js').catch(function(){});
+</script>
+</body>
+</html>
